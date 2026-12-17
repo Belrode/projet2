@@ -18,7 +18,7 @@ Chaque résultat de l'IA est **proposé** à l'utilisateur, qui l'accepte ou le 
 
 ```bash
 git clone <url-du-depot>
-cd rn-ia-projet2-notes
+cd projet2
 npm install
 cp .env.example .env      # sous PowerShell : Copy-Item .env.example .env
 ```
