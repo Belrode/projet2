@@ -35,7 +35,7 @@ export type AiAction = keyof typeof PROMPTS;
 export const ACTION_LABELS: Record<AiAction, string> = {
   summarize: 'Résumer',
   fixSpelling: 'Corriger',
-  suggestTags: 'Proposer des tags',
+  suggestTags: 'Tags',
 };
 
 /** Le texte de la note est encadré de balises pour le séparer clairement des instructions. */
