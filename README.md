@@ -56,6 +56,7 @@ Pour tester les cas d'échec, écrivez un de ces mots dans le contenu d'une note
 | Mot dans la note | Résultat simulé |
 |---|---|
 | `erreur` | Erreur réseau, avec le bouton « Réessayer » |
+| `surcharge` | Serveur surchargé (comme un code 503), avec le bouton « Réessayer » |
 | `invalide` | Réponse mal formée : tags qui ne sont pas du JSON, ou texte vide |
 
 ## 🤖 Fournisseur et modèle d'IA
@@ -98,6 +99,7 @@ src/
 - [x] 3 actions IA : résumer, corriger l'orthographe, proposer des tags
 - [x] Résultat IA **proposé** (Accepter / Refuser), jamais appliqué automatiquement
 - [x] Chargement et erreur (avec « Réessayer ») gérés pour chaque action IA
+- [x] Nouvel essai automatique (une fois, après 1,5 s) quand le serveur IA est temporairement indisponible (codes 500, 502, 503, 504)
 - [x] Recherche dans le titre, le contenu et les tags (sans tenir compte des majuscules ni des accents)
 - [x] Mode mock fonctionnel
 

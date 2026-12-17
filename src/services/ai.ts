@@ -13,6 +13,13 @@ const TIMEOUT_MS = 30_000;
 /** Au-delà, la requête coûterait cher en tokens et la réponse serait lente. */
 export const MAX_AI_CHARS = 6000;
 
+// Codes HTTP qui signalent un problème temporaire côté serveur (503 = serveur surchargé).
+// Pour ceux-là, on réessaie automatiquement une fois après une courte pause.
+const RETRYABLE_STATUSES = [500, 502, 503, 504];
+const RETRY_DELAY_MS = 1500;
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // --- Types --------------------------------------------------------------------
 /** Résultat proposé à l'utilisateur, qui peut l'accepter ou le refuser. */
 export type AiResult =
@@ -26,6 +33,7 @@ export type AiErrorKind =
   | 'timeout'
   | 'auth'
   | 'quota'
+  | 'overloaded'
   | 'server'
   | 'invalid';
 
@@ -51,7 +59,42 @@ function httpError(status: number): AiError {
   if (status === 429) {
     return new AiError('quota', 'Quota dépassé : trop de requêtes. Réessayez dans un instant.');
   }
+  if (RETRYABLE_STATUSES.includes(status)) {
+    return new AiError(
+      'overloaded',
+      'Le service IA est momentanément surchargé. Réessayez dans quelques secondes.',
+    );
+  }
   return new AiError('server', `Le service IA a rencontré un problème (code ${status}).`);
+}
+
+/** Envoie une requête à Gemini, avec un timeout de TIMEOUT_MS. */
+async function postOnce(body: string): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    return await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': API_KEY },
+      body,
+      signal: controller.signal,
+    });
+  } catch {
+    if (controller.signal.aborted) {
+      throw new AiError('timeout', "L'IA met trop de temps à répondre. Réessayez.");
+    }
+    throw new AiError('network', 'Impossible de joindre le service IA. Vérifiez votre connexion.');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Comme postOnce, mais réessaie une fois si le serveur est temporairement indisponible. */
+async function postWithRetry(body: string): Promise<Response> {
+  const response = await postOnce(body);
+  if (!RETRYABLE_STATUSES.includes(response.status)) return response;
+  await delay(RETRY_DELAY_MS);
+  return postOnce(body);
 }
 
 // --- Appel réel --------------------------------------------------------------
@@ -63,32 +106,16 @@ async function callGemini(action: AiAction, content: string): Promise<string> {
     );
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
-  let response: Response;
-  try {
-    response = await fetch(API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': API_KEY },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: PROMPTS[action] }] },
-        contents: [{ role: 'user', parts: [{ text: buildUserMessage(content) }] }],
-        // Pour les tags, on demande explicitement du JSON au modèle.
-        ...(action === 'suggestTags' && {
-          generationConfig: { responseMimeType: 'application/json' },
-        }),
+  const response = await postWithRetry(
+    JSON.stringify({
+      systemInstruction: { parts: [{ text: PROMPTS[action] }] },
+      contents: [{ role: 'user', parts: [{ text: buildUserMessage(content) }] }],
+      // Pour les tags, on demande explicitement du JSON au modèle.
+      ...(action === 'suggestTags' && {
+        generationConfig: { responseMimeType: 'application/json' },
       }),
-      signal: controller.signal,
-    });
-  } catch {
-    if (controller.signal.aborted) {
-      throw new AiError('timeout', "L'IA met trop de temps à répondre. Réessayez.");
-    }
-    throw new AiError('network', 'Impossible de joindre le service IA. Vérifiez votre connexion.');
-  } finally {
-    clearTimeout(timer);
-  }
+    }),
+  );
 
   if (!response.ok) throw httpError(response.status);
 
@@ -97,12 +124,11 @@ async function callGemini(action: AiAction, content: string): Promise<string> {
 }
 
 // --- Mode mock ---------------------------------------------------------------
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /**
  * Réponses simulées. Pour tester les cas d'échec, écrivez dans la note :
- * - « erreur »   -> erreur réseau simulée ;
- * - « invalide » -> réponse mal formée (tags non JSON, texte vide).
+ * - « erreur »    -> erreur réseau simulée ;
+ * - « surcharge » -> serveur surchargé simulé (comme un code 503) ;
+ * - « invalide »  -> réponse mal formée (tags non JSON, texte vide).
  */
 async function callMock(action: AiAction, content: string): Promise<string> {
   await delay(1000);
@@ -110,6 +136,9 @@ async function callMock(action: AiAction, content: string): Promise<string> {
 
   if (lower.includes('erreur')) {
     throw new AiError('network', '(Mock) Erreur simulée : impossible de joindre le service IA.');
+  }
+  if (lower.includes('surcharge')) {
+    throw httpError(503);
   }
   if (lower.includes('invalide')) {
     return action === 'suggestTags' ? 'Voici des tags : travail, idées' : '';
